@@ -1,0 +1,52 @@
+name: Public pack startup
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        type: string
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: pack-check
+  cancel-in-progress: false
+jobs:
+  startup:
+    if: github.repository == 'Kewz4/pack-checks' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        mode: [standard, true_vulkan]
+    env:
+      MODE: ${{ matrix.mode }}
+    steps:
+      - name: Prepare clean test environment
+        run: |
+          set -eu
+          curl -fsSL "https://raw.githubusercontent.com/Kewz4/pack-checks/$GITHUB_SHA/trial.py" -o trial.py
+          sudo apt-get update -qq > /dev/null 2>&1
+          sudo apt-get install -y -qq xvfb imagemagick vulkan-tools mesa-utils mesa-vulkan-drivers python3-cryptography python3-requests > /dev/null 2>&1
+          python3 -m venv --system-site-packages env
+          echo 'minecraft-launcher-lib==7.1 --hash=sha256:7e8ec49a25bd93d6a388553abf34ee2cda8e884a992129e1198fac0e75421a91' > tools.txt
+          env/bin/pip install --no-deps --require-hashes -r tools.txt -q
+      - name: Verify public releases and assemble client
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          export PATH="$JAVA_HOME_21_X64/bin:$PATH"
+          env/bin/python -u trial.py prepare "$MODE" "$VERSION" 2>/dev/null
+      - name: Offline software graphics
+        run: |
+          set -eu
+          sudo unshare --net bash -eu -c '
+            ip link set lo up
+            exec setpriv --reuid=runner --regid="$(id -g runner)" --init-groups --no-new-privs env -i HOME="$2" PATH="$1/bin:/usr/bin:/bin" LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null xvfb-run -a -s "-screen 0 1280x720x24" bash -eu -c "
+              glxinfo -B | grep -q llvmpipe
+              env/bin/python -u trial.py $3
+            "
+          ' _ "$JAVA_HOME_21_X64" "$HOME" "$MODE" 2>/dev/null
+
+
