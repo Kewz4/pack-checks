@@ -1,0 +1,144 @@
+from pathlib import Path
+import hashlib,json,os,re,shutil,sys,time,urllib.request,zipfile,subprocess
+start=time.monotonic()
+pack=Path('pack').resolve()
+base='https://github.com/Kewz4/Cobble-Music/releases/download/'
+stage='input'
+def mark(event,*values):
+ print(int(time.monotonic()-start),event,*values,flush=True)
+def check(ok):
+ if not ok: raise ValueError()
+def get(url):
+ with urllib.request.urlopen(url,timeout=60) as response:return response.read()
+def diagnose(path):
+ if not Path(path).exists():return
+ lines=Path(path).read_text(errors='replace').lower().splitlines()
+ for phrase in ('rate limit','no space left','signature verification failed','incompatible mods','requires version','which is missing','mod resolution encountered','outofmemoryerror','unsatisfiedlinkerror','mixin apply failed','could not execute entrypoint','exception in thread','caused by:','fatal error','failed','error','exception'):
+  for i in range(len(lines)-1,-1,-1):
+   if phrase in lines[i]:
+    mark('reason',phrase,'line',i+1)
+    break
+def loader():
+ floors=[]
+ for jar in (pack/'mods').glob('*.jar'):
+  with zipfile.ZipFile(jar) as z:
+   if 'fabric.mod.json' not in z.namelist():continue
+   try:dep=json.loads(z.read('fabric.mod.json')).get('depends',{}).get('fabricloader',[])
+   except json.JSONDecodeError:continue
+   bounds=[tuple(map(int,m.groups())) for s in ([dep] if isinstance(dep,str) else dep)
+           if (m:=re.match(r'^\s*(?:>=|=|~|\^)?\s*(\d+)\.(\d+)\.(\d+)',s))]
+   if bounds:floors.append(min(bounds))
+ return '.'.join(map(str,max(floors)))
+def prepare(v,mode):
+ global stage
+ first=v=='first'
+ check(first or re.fullmatch(r'\d+\.\d+\.\d+',v))
+ version='1.0.6' if first else '1.0.5'
+ name='kewz-cobblemon-updater-'+version+'.jar'
+ tag='linux-updater-v'+version
+ stage='updater-release'
+ sha='98b32295cb009297e2d56167b9565476ff6105428cb9115e12d931c39ac53d82'
+ inst=pack/'cobble-music-updater'
+ inst.mkdir(parents=True)
+ if first:
+  meta=json.loads(get('https://api.github.com/repos/Kewz4/Cobble-Music/releases/tags/'+tag))
+  digest=next(a['digest'] for a in meta['assets'] if a['name']==name)
+  check(re.fullmatch('sha256:[a-f0-9]{64}',digest))
+  sha=digest[7:]
+  stage='first-manifest'
+  v=json.loads(get(base+'modpack-first/cobble-music-update.json'))['version']
+  check(re.fullmatch(r'\d+\.\d+\.\d+',v))
+  (inst/'lane.txt').write_text('first\n')
+ stage='updater-digest'
+ data=get(base+tag+'/'+name)
+ check(hashlib.sha256(data).hexdigest()==sha)
+ jar=inst/name
+ jar.write_bytes(data)
+ (pack/'config').mkdir()
+ (pack/'config/kewz-renderer.json').write_text(json.dumps(dict(renderer=mode,by='player')))
+ stage='install'
+ mark(stage,version,v,mode,shutil.disk_usage('.').free)
+ with open('installer.log','wb') as f:
+  subprocess.run(['java','-cp',str(jar),'com.kewz.cobblemon.updater.PreLaunchMain',str(pack)],stdout=f,stderr=f,check=True,timeout=480)
+ stage='installed-version'
+ check(json.loads((pack/'config/cobble-music-pack-version.json').read_text())['version']==v)
+ stage='renderer'
+ native=pack/'mods/kewz-tv-linux-1.0.0.jar'
+ state=inst/'renderer-state.json'
+ if mode=='true_vulkan':
+  check(json.loads(state.read_text())['active']==mode)
+  check(hashlib.sha256(native.read_bytes()).hexdigest()=='34ec76d3ff8531a1ca2f78beb16f78a12278193b3c1bce042e0bc6b07fab4cd4')
+ else:check(not native.exists() and (not state.exists() or json.loads(state.read_text()).get('active')!= 'true_vulkan'))
+ stage='loader'
+ lv=loader()
+ mark('installed',v,mode,lv)
+ stage='runtime'
+ import minecraft_launcher_lib as lib
+ home=Path('base').resolve();home.mkdir()
+ mark('runtime')
+ lib.fabric.install_fabric('1.21.1',str(home),loader_version=lv,java='java')
+ args=lib.command.get_minecraft_command(f'fabric-loader-{lv}-1.21.1',str(home),dict(username='Test',uuid='00000000-0000-4000-8000-000000000001',token='',executablePath='java',gameDirectory=str(Path('pack').resolve()),jvmArguments=['-Xmx8G','-Xms512M','-XX:ActiveProcessorCount=4','-Djava.awt.headless=false']))
+ check(str(Path('pack').resolve()) in args)
+ Path('args.json').write_text(json.dumps(args+['--demo']))
+ mark('ready',shutil.disk_usage('.').free)
+def healthy():
+ check(not any((pack/'crash-reports').glob('*')) and not any(pack.glob('hs_err_pid*')))
+ s=Path('private.log').read_bytes().lower()
+ check(not any(k in s for k in (b'incompatible mods',b'mod resolution encountered an incompatible mod set',b'which is missing!',b'could not execute entrypoint stage',b'exception in thread "render thread"')))
+def launch(mode):
+ global stage
+ stage='graphics'
+ mark('starting',mode)
+ args=json.loads(Path('args.json').read_text())
+ if mode=='true_vulkan':
+  icd=next(Path('/usr/share/vulkan/icd.d').glob('lvp*.json'))
+  os.environ['VK_DRIVER_FILES']=str(icd)
+  subprocess.run(['vulkaninfo','--summary'],check=True,capture_output=True,timeout=20)
+  mark('lavapipe-available')
+ stage='title'
+ with open('private.log','wb') as log:
+  proc=subprocess.Popen(args,stdout=log,stderr=log,cwd='pack')
+  try:
+   peak=0;passes=0
+   for sec in range(480):
+    time.sleep(1)
+    if proc.poll() is not None:break
+    try:
+     rss=int(re.search(r'VmRSS:\s+(\d+)',Path('/proc/%d/status'%proc.pid).read_text())[1]);peak=max(peak,rss)
+    except Exception:continue
+    if sec%10==9:
+     logbytes=Path('private.log').read_bytes().lower()
+     if b'incompatible mods found' in logbytes or b'incompatible mods!' in logbytes:break
+    if sec%30==29:
+     hist=subprocess.run(['jcmd',str(proc.pid),'GC.class_histogram'],capture_output=True,timeout=45).stdout
+     title=b'net.minecraft.class_442 ' in hist or b'net.minecraft.class_442\n' in hist
+     splash=b'net.minecraft.class_425 ' in hist or b'net.minecraft.class_425\n' in hist
+     mark('sample',sec+1,peak,int(title),int(splash),len(hist),len(logbytes))
+     if sec==149 and peak<2000000:break
+     passes=passes+1 if title and not splash else 0
+     if passes>=2:
+      raw=subprocess.run(['import','-window','root','-resize','64x36!','-depth','8','rgb:-'],capture_output=True,timeout=10,check=True).stdout
+      count=len(set(zip(raw[::3],raw[1::3],raw[2::3])))
+      mark('title-candidate',mode,peak,count)
+      check(count>16)
+      healthy()
+      check(proc.poll() is None)
+      mark('GREEN',mode)
+      return
+
+   raise RuntimeError()
+  finally:
+   if proc.poll() is None:
+    proc.terminate()
+    try:proc.wait(timeout=15)
+    except subprocess.TimeoutExpired:proc.kill();proc.wait()
+
+try:
+ mode=sys.argv[2]
+ check(mode in ('standard','true_vulkan'))
+ if sys.argv[1]=='prepare':prepare(sys.argv[3],mode)
+ else:launch(mode)
+except Exception as e:
+ mark('RED',stage,type(e).__name__,getattr(e,'code',0))
+ diagnose('private.log' if Path('private.log').exists() else 'installer.log')
+ sys.exit(1)
