@@ -42,18 +42,14 @@ def prepare(v,mode):
  global stage
  first=v=='first'
  check(first or re.fullmatch(r'\d+\.\d+\.\d+',v))
- version='1.0.6' if first else '1.0.5'
+ version='1.0.6'
  name='kewz-cobblemon-updater-'+version+'.jar'
  tag='linux-updater-v'+version
  stage='updater-release'
- sha='98b32295cb009297e2d56167b9565476ff6105428cb9115e12d931c39ac53d82'
+ sha='e348c6bc104a9063d4151f7a4436f04d28fcc2789920b03000651dc1c72d0c64'
  inst=pack/'cobble-music-updater'
  inst.mkdir(parents=True)
  if first:
-  meta=json.loads(get('https://api.github.com/repos/Kewz4/Cobble-Music/releases/tags/'+tag))
-  digest=next(a['digest'] for a in meta['assets'] if a['name']==name)
-  check(re.fullmatch('sha256:[a-f0-9]{64}',digest))
-  sha=digest[7:]
   stage='first-manifest'
   v=json.loads(get(base+'modpack-first/cobble-music-update.json'))['version']
   check(re.fullmatch(r'\d+\.\d+\.\d+',v))
@@ -195,4 +191,5 @@ except Exception as e:
  if Path('private.log').exists() and stage!='title':diagnose('private.log')
  elif stage in ('renderer','installed-version','install'):diagnose('installer.log')
  sys.exit(1)
+
 
