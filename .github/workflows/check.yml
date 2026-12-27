@@ -45,8 +45,9 @@ jobs:
             ip link set lo up
             exec setpriv --reuid=runner --regid="$(id -g runner)" --init-groups --no-new-privs env -i HOME="$2" PATH="$1/bin:/usr/bin:/bin" LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null xvfb-run -a -s "-screen 0 1280x720x24" bash -eu -c "
               glxinfo -B | grep -q llvmpipe
-              env/bin/python -u trial.py $3
+              env/bin/python -u trial.py launch $3
             "
           ' _ "$JAVA_HOME_21_X64" "$HOME" "$MODE" 2>/dev/null
+
 
 
