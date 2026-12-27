@@ -19,7 +19,7 @@ def diagnose(path):
    remaining=re.search(r'rate limit remaining (\d+)',line)
    if status[1]!='200' or (remaining and int(remaining[1])==0):
     mark('reason','HTTP',int(status[1]),'remaining',int(remaining[1]) if remaining else 'unknown','line',i+1)
- for phrase in ('rate limit remaining 0','offline launch','no signed modpack','no file was changed','unavailable','skipping','not installed','no update','blocked','timed out','invalid','untrusted','forbidden','signature','cannot','stopped','unable','not found','not supported','no space left','signature verification failed','incompatible mods','requires version','which is missing','mod resolution encountered','outofmemoryerror','unsatisfiedlinkerror','mixin apply failed','could not execute entrypoint','exception in thread','caused by:','fatal error','failed','error','exception'):
+ for phrase in ('rate limit remaining 0','offline launch','no signed modpack','no file was changed','unavailable','skipping','not installed','no update','blocked','timed out','invalid','untrusted','forbidden','signature verification failed','cannot','stopped','unable','not found','not supported','no space left','signature verification failed','incompatible mods','requires version','which is missing','mod resolution encountered','outofmemoryerror','unsatisfiedlinkerror','mixin apply failed','could not execute entrypoint','exception in thread','caused by:','fatal error','failed','true vulkan could not be set up','renderer cache skipped','renderer storage full','no matching standard jar','extra file at','invalid renderer entry','missing embedded','true vulkan ready','nosuchfileexception','filenotfoundexception','nullpointerexception','ioexception','invaliddataexception','download failed','hash mismatch','accessdeniedexception','argumentexception','illegalstateexception','runtimeexception','runtime error','network failure','transaction','rolled back','integrity check failed','update installed','renderer capabilities','no pack release','missing','no such file','outofmemoryerror','network','download verified','connection reset','connection closed','timeout','timed out','verify updates','exception'):
   for i in range(len(lines)-1,-1,-1):
    if phrase in lines[i]:
     mark('reason',phrase,'line',i+1)
@@ -62,13 +62,23 @@ def prepare(v,mode):
  jar.write_bytes(data)
  (pack/'config').mkdir()
  (pack/'config/kewz-renderer.json').write_text(json.dumps(dict(renderer=mode,by='player')))
+ import minecraft_launcher_lib as lib
+ from concurrent.futures import ThreadPoolExecutor
+ home=Path('base').resolve()
+ home.mkdir()
+ pool=ThreadPoolExecutor(1)
+ vanilla=pool.submit(lib.install.install_minecraft_version,'1.21.1',str(home))
  stage='install'
  mark(stage,version,v,mode,shutil.disk_usage('.').free)
  with open('installer.log','wb') as f:
-  subprocess.run(['java','-cp',str(jar),'com.kewz.cobblemon.updater.PreLaunchMain',str(pack)],stdout=f,stderr=f,check=True,timeout=480)
+  subprocess.run(['java','-cp',str(jar),'com.kewz.cobblemon.updater.PreLaunchMain',str(pack)],stdout=f,stderr=f,check=True,timeout=570)
  stage='installed-version'
  check(json.loads((pack/'config/cobble-music-pack-version.json').read_text())['version']==v)
  stage='renderer'
+ mark('inventory',len(list((pack/'mods').glob('*.jar'))),int((inst/'capabilities.json').exists()),int((inst/'renderer-state.json').exists()))
+ if (inst/'capabilities.json').exists():
+  caps=json.loads((inst/'capabilities.json').read_text())
+  mark('offered',int('true_vulkan' in caps.get('rendererSets',[])),int(caps.get('active')=='true_vulkan'))
  native=pack/'mods/kewz-tv-linux-1.0.0.jar'
  state=inst/'renderer-state.json'
  if mode=='true_vulkan':
@@ -79,8 +89,8 @@ def prepare(v,mode):
  lv=loader()
  mark('installed',v,mode,lv)
  stage='runtime'
- import minecraft_launcher_lib as lib
- home=Path('base').resolve();home.mkdir()
+ vanilla.result()
+ pool.shutdown()
  mark('runtime')
  lib.fabric.install_fabric('1.21.1',str(home),loader_version=lv,java='java')
  args=lib.command.get_minecraft_command(f'fabric-loader-{lv}-1.21.1',str(home),dict(username='Test',uuid='00000000-0000-4000-8000-000000000001',token='',executablePath='java',gameDirectory=str(Path('pack').resolve()),jvmArguments=['-Xmx8G','-Xms512M','-XX:ActiveProcessorCount=4','-Djava.awt.headless=false']))
@@ -146,5 +156,7 @@ try:
  else:launch(mode)
 except Exception as e:
  mark('RED',stage,type(e).__name__,getattr(e,'code',0))
+ if stage in ('renderer','installed-version','install'):diagnose(pack/'cobble-music-updater/updater.log')
  diagnose('private.log' if Path('private.log').exists() else 'installer.log')
  sys.exit(1)
+
