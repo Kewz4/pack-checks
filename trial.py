@@ -85,15 +85,7 @@ def prepare(v,mode):
  native=pack/'mods/kewz-tv-linux-1.0.0.jar'
  state=inst/'renderer-state.json'
  if mode=='true_vulkan':
-  if not state.exists() and 'true vulkan could not be set up' in Path('installer.log').read_text(errors='replace').lower():
-   mark('renderer-selection-failed',len(list((inst/'renderer-store').glob('*.jar'))))
-   diagnose('installer.log')
-   # A second real prelaunch on the same verified install, without launching a fallback game.
-   if 'rate limit remaining 0' in Path('installer.log').read_text(errors='replace').lower():raise RuntimeError()
-   with open('installer.log','ab') as f:
-    subprocess.run(['java','-cp',str(jar),'com.kewz.cobblemon.updater.PreLaunchMain',str(pack)],stdout=f,stderr=f,check=True,timeout=100)
-   check(json.loads((pack/'config/cobble-music-pack-version.json').read_text())['version']==v)
-   mark('second-prelaunch',len(list((inst/'renderer-store').glob('*.jar'))))
+  if not state.exists():mark('renderer-selection-failed',len(list((inst/'renderer-store').glob('*.jar'))))
   check(json.loads(state.read_text())['active']==mode)
   check(hashlib.sha256(native.read_bytes()).hexdigest()=='34ec76d3ff8531a1ca2f78beb16f78a12278193b3c1bce042e0bc6b07fab4cd4')
  else:check(not native.exists() and (not state.exists() or json.loads(state.read_text()).get('active')!= 'true_vulkan'))
@@ -110,9 +102,17 @@ def prepare(v,mode):
  Path('args.json').write_text(json.dumps(args+['--demo']))
  mark('ready',shutil.disk_usage('.').free)
 def healthy():
- check(not any((pack/'crash-reports').glob('*')) and not any(pack.glob('hs_err_pid*')))
- s=Path('private.log').read_bytes().lower()
- check(not any(k in s for k in (b'incompatible mods',b'mod resolution encountered an incompatible mod set',b'which is missing!',b'could not execute entrypoint stage',b'exception in thread "render thread"')))
+ if any((pack/'crash-reports').glob('*')) or any(pack.glob('hs_err_pid*')):
+  mark('reason','crash report')
+  raise RuntimeError()
+ for i,line in enumerate(Path('private.log').read_bytes().lower().splitlines(),1):
+  for token in (b'incompatible mods',b'mod resolution encountered an incompatible mod set',b'could not execute entrypoint stage',b'exception in thread "render thread"'):
+   if token in line:
+    mark('reason',token.decode(),'line',i)
+    raise RuntimeError()
+  if b'which is missing' in line and re.search(rb'\brequires\b',line):
+   mark('reason','missing required dependency','line',i)
+   raise RuntimeError()
 def launch(mode):
  global stage
  stage='graphics'
@@ -136,7 +136,7 @@ def launch(mode):
     except Exception:continue
     if sec%10==9:
      logbytes=Path('private.log').read_bytes().lower()
-     if b'incompatible mods found' in logbytes or b'incompatible mods!' in logbytes:break
+     healthy()
     if sec%30==29:
      hist=subprocess.run(['jcmd',str(proc.pid),'GC.class_histogram'],capture_output=True,timeout=45).stdout
      title=b'net.minecraft.class_442 ' in hist or b'net.minecraft.class_442\n' in hist
@@ -154,6 +154,8 @@ def launch(mode):
       mark('GREEN',mode)
       return
 
+   healthy()
+   diagnose('private.log')
    raise RuntimeError()
   finally:
    if proc.poll() is None:
@@ -169,7 +171,7 @@ try:
 except Exception as e:
  mark('RED',stage,type(e).__name__,getattr(e,'code',0))
  if stage in ('renderer','installed-version','install'):diagnose(pack/'cobble-music-updater/updater.log')
- if Path('private.log').exists():diagnose('private.log')
+ if Path('private.log').exists() and stage!='title':diagnose('private.log')
  elif stage in ('renderer','installed-version','install'):diagnose('installer.log')
  sys.exit(1)
 
