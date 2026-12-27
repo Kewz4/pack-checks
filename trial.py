@@ -14,6 +14,9 @@ def diagnose(path):
  if not Path(path).exists():return
  lines=Path(path).read_text(errors='replace').lower().splitlines()
  for i,line in enumerate(lines):
+  if 'true vulkan could not be set up' in line:
+   for k in ('renderer-store','renderer-state','staging','transaction','payload','backup','native-','jar-','.tmp','.jar','.zip','mods/','parts/','config/'):
+    if k in line:mark('reason','renderer',k.rstrip('/'),'line',i+1)
   status=re.search(r'http (\d{3})\b',line)
   if status and ('github api' in line or 'rate limit remaining' in line):
    remaining=re.search(r'rate limit remaining (\d+)',line)
@@ -82,6 +85,15 @@ def prepare(v,mode):
  native=pack/'mods/kewz-tv-linux-1.0.0.jar'
  state=inst/'renderer-state.json'
  if mode=='true_vulkan':
+  if not state.exists() and 'true vulkan could not be set up' in Path('installer.log').read_text(errors='replace').lower():
+   mark('renderer-selection-failed',len(list((inst/'renderer-store').glob('*.jar'))))
+   diagnose('installer.log')
+   # A second real prelaunch on the same verified install, without launching a fallback game.
+   if 'rate limit remaining 0' in Path('installer.log').read_text(errors='replace').lower():raise RuntimeError()
+   with open('installer.log','ab') as f:
+    subprocess.run(['java','-cp',str(jar),'com.kewz.cobblemon.updater.PreLaunchMain',str(pack)],stdout=f,stderr=f,check=True,timeout=100)
+   check(json.loads((pack/'config/cobble-music-pack-version.json').read_text())['version']==v)
+   mark('second-prelaunch',len(list((inst/'renderer-store').glob('*.jar'))))
   check(json.loads(state.read_text())['active']==mode)
   check(hashlib.sha256(native.read_bytes()).hexdigest()=='34ec76d3ff8531a1ca2f78beb16f78a12278193b3c1bce042e0bc6b07fab4cd4')
  else:check(not native.exists() and (not state.exists() or json.loads(state.read_text()).get('active')!= 'true_vulkan'))
@@ -157,6 +169,7 @@ try:
 except Exception as e:
  mark('RED',stage,type(e).__name__,getattr(e,'code',0))
  if stage in ('renderer','installed-version','install'):diagnose(pack/'cobble-music-updater/updater.log')
- diagnose('private.log' if Path('private.log').exists() else 'installer.log')
+ if Path('private.log').exists():diagnose('private.log')
+ elif stage in ('renderer','installed-version','install'):diagnose('installer.log')
  sys.exit(1)
 
