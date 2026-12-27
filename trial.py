@@ -14,7 +14,7 @@ def diagnose(path):
  if not Path(path).exists():return
  lines=Path(path).read_text(errors='replace').lower().splitlines()
  for i,line in enumerate(lines):
-  status=re.search(r'http (\d{3})',line)
+  status=re.search(r'http (\d{3})\b',line)
   if status and ('github api' in line or 'rate limit remaining' in line):
    remaining=re.search(r'rate limit remaining (\d+)',line)
    if status[1]!='200' or (remaining and int(remaining[1])==0):
