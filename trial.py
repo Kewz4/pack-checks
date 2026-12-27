@@ -13,7 +13,13 @@ def get(url):
 def diagnose(path):
  if not Path(path).exists():return
  lines=Path(path).read_text(errors='replace').lower().splitlines()
- for phrase in ('rate limit','no space left','signature verification failed','incompatible mods','requires version','which is missing','mod resolution encountered','outofmemoryerror','unsatisfiedlinkerror','mixin apply failed','could not execute entrypoint','exception in thread','caused by:','fatal error','failed','error','exception'):
+ for i,line in enumerate(lines):
+  status=re.search(r'http (\d{3})',line)
+  if status and ('github api' in line or 'rate limit remaining' in line):
+   remaining=re.search(r'rate limit remaining (\d+)',line)
+   if status[1]!='200' or (remaining and int(remaining[1])==0):
+    mark('reason','HTTP',int(status[1]),'remaining',int(remaining[1]) if remaining else 'unknown','line',i+1)
+ for phrase in ('rate limit remaining 0','offline launch','no signed modpack','no file was changed','unavailable','skipping','not installed','no update','blocked','timed out','invalid','untrusted','forbidden','signature','cannot','stopped','unable','not found','not supported','no space left','signature verification failed','incompatible mods','requires version','which is missing','mod resolution encountered','outofmemoryerror','unsatisfiedlinkerror','mixin apply failed','could not execute entrypoint','exception in thread','caused by:','fatal error','failed','error','exception'):
   for i in range(len(lines)-1,-1,-1):
    if phrase in lines[i]:
     mark('reason',phrase,'line',i+1)
