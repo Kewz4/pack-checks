@@ -73,10 +73,27 @@ def prepare(v,mode):
  vanilla=pool.submit(lib.install.install_minecraft_version,'1.21.1',str(home))
  stage='install'
  mark(stage,version,v,mode,shutil.disk_usage('.').free)
- with open('installer.log','wb') as f:
-  subprocess.run(['java','-cp',str(jar),'com.kewz.cobblemon.updater.PreLaunchMain',str(pack)],stdout=f,stderr=f,check=True,timeout=570)
+ def monitor(stream):
+  seen=set()
+  with open('installer.log','wb') as f:
+   for line in stream:
+    f.write(line)
+    for token,label in ((b'Installing verified files','download-complete'),(b'committed and verified:','files-in-place')):
+     if label not in seen and token in line:
+      seen.add(label)
+      mark(label)
+  return seen
+ with subprocess.Popen(['java','-cp',str(jar),'com.kewz.cobblemon.updater.PreLaunchMain',str(pack)],stdout=subprocess.PIPE,stderr=subprocess.STDOUT) as proc, ThreadPoolExecutor(1) as watch:
+  marks=watch.submit(monitor,proc.stdout)
+  try:rc=proc.wait(timeout=1200)
+  except subprocess.TimeoutExpired:
+   proc.kill()
+   raise
+  seen=marks.result()
+  check(rc==0)
  stage='installed-version'
  check(json.loads((pack/'config/cobble-music-pack-version.json').read_text())['version']==v)
+ if 'files-in-place' not in seen:mark('files-in-place')
  stage='renderer'
  mark('inventory',len(list((pack/'mods').glob('*.jar'))),int((inst/'capabilities.json').exists()),int((inst/'renderer-state.json').exists()))
  if (inst/'capabilities.json').exists():
@@ -142,7 +159,7 @@ def launch(mode):
      title=b'net.minecraft.class_442 ' in hist or b'net.minecraft.class_442\n' in hist
      splash=b'net.minecraft.class_425 ' in hist or b'net.minecraft.class_425\n' in hist
      mark('sample',sec+1,peak,int(title),int(splash),len(hist),len(logbytes))
-     if sec==149 and peak<2000000:break
+     if sec==149 and peak<2000000:raise TimeoutError()
      passes=passes+1 if title and not splash else 0
      if passes>=2:
       raw=subprocess.run(['import','-window','root','-resize','64x36!','-depth','8','rgb:-'],capture_output=True,timeout=10,check=True).stdout
@@ -155,6 +172,7 @@ def launch(mode):
       return
 
    healthy()
+   if proc.poll() is None:raise TimeoutError()
    diagnose('private.log')
    raise RuntimeError()
   finally:
@@ -168,6 +186,9 @@ try:
  check(mode in ('standard','true_vulkan'))
  if sys.argv[1]=='prepare':prepare(sys.argv[3],mode)
  else:launch(mode)
+except (TimeoutError,subprocess.TimeoutExpired):
+ mark('SLOW',stage)
+ sys.exit(2)
 except Exception as e:
  mark('RED',stage,type(e).__name__,getattr(e,'code',0))
  if stage in ('renderer','installed-version','install'):diagnose(pack/'cobble-music-updater/updater.log')
