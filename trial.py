@@ -42,11 +42,11 @@ def prepare(v,mode):
  global stage
  first=v=='first'
  check(first or re.fullmatch(r'\d+\.\d+\.\d+',v))
- version='1.0.6'
+ version='1.0.7'
  name='kewz-cobblemon-updater-'+version+'.jar'
  tag='linux-updater-v'+version
  stage='updater-release'
- sha='e348c6bc104a9063d4151f7a4436f04d28fcc2789920b03000651dc1c72d0c64'
+ sha='5932a115664f83c8bd229f492ee878c483a1101368ce0fc0b740a54487a4afc4'
  inst=pack/'cobble-music-updater'
  inst.mkdir(parents=True)
  if first:
@@ -55,19 +55,7 @@ def prepare(v,mode):
   check(re.fullmatch(r'\d+\.\d+\.\d+',v))
   (inst/'lane.txt').write_text('first\n')
  stage='updater-digest'
- candidate=os.getenv('CANDIDATE','')
- pin=os.getenv('CANDIDATE_SHA','')
- oldname=name
- oldsha=sha
- oldtag=tag
- if candidate or pin:
-  check(not first and (candidate,pin)==('linux-updater-1.0.7-rc1','5932a115664f83c8bd229f492ee878c483a1101368ce0fc0b740a54487a4afc4'))
-  version='1.0.7'
-  name='kewz-cobblemon-updater-1.0.7.jar'
-  sha=pin
-  data=get('https://github.com/Kewz4/pack-checks/releases/download/'+candidate+'/'+name)
- else:
-  data=get(base+tag+'/'+name)
+ data=get(base+tag+'/'+name)
  check(hashlib.sha256(data).hexdigest()==sha)
  jar=inst/name
  jar.write_bytes(data)
@@ -102,35 +90,6 @@ def prepare(v,mode):
  stage='installed-version'
  check(json.loads((pack/'config/cobble-music-pack-version.json').read_text())['version']==v)
  if 'files-in-place' not in seen:mark('files-in-place')
- if candidate:
-  stage='warm'
-  previous=get(base+oldtag+'/'+oldname)
-  check(hashlib.sha256(previous).hexdigest()==oldsha)
-  oldjar=Path(oldname).resolve()
-  oldjar.write_bytes(previous)
-  for executable in (oldjar,jar):
-   # The installer creates a start marker before each launch. Here no game has started yet.
-   (inst/'true-vulkan-trying.json').unlink(missing_ok=True)
-   result=subprocess.run(['java','-cp',str(executable),'com.kewz.cobblemon.updater.PreLaunchMain',str(pack)],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=300)
-   check(result.returncode==0)
-   from datetime import datetime
-   lines=(inst/'updater.log').read_text(errors='replace').splitlines()
-   i=max(i for i,line in enumerate(lines) if 'Checking GitHub Releases...' in line)
-   actual=json.loads((pack/'config/cobble-music-pack-version.json').read_text())['version']
-   if actual!=v:
-    mark('release-changed')
-    raise ValueError()
-   j=next((j for j in range(i,len(lines)) if 'Verified release '+v+' inventory' in lines[j]),None)
-   if j is None:
-    for key in ['Converging directly','committed and verified','Repair needed','Checking only newest','Checking all published','unavailable','could not finish','fallback','Exception','no signed']:
-     mark('diagnosis',key,sum(key in x for x in lines[i:]))
-    raise ValueError()
-   stamp=lambda line:datetime.fromisoformat(line.split()[0])
-   elapsed=(stamp(lines[j])-stamp(lines[i])).total_seconds()
-   fast=any('Checking only newest signed manifest' in line for line in lines[i:j])
-   full=any('Checking all published releases...' in line for line in lines[i:j])
-   mark('warm-seconds',version if executable==jar else '1.0.6',round(elapsed,3),'newest' if fast else 'catalog')
-   if executable==jar:check(fast and not full)
  stage='renderer'
  mark('inventory',len(list((pack/'mods').glob('*.jar'))),int((inst/'capabilities.json').exists()),int((inst/'renderer-state.json').exists()))
  if (inst/'capabilities.json').exists():
@@ -232,7 +191,5 @@ except Exception as e:
  if Path('private.log').exists() and stage!='title':diagnose('private.log')
  elif stage in ('renderer','installed-version','install'):diagnose('installer.log')
  sys.exit(1)
-
-
 
 
