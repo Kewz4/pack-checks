@@ -5,6 +5,12 @@ on:
       version:
         type: string
         required: true
+      candidate:
+        type: string
+        required: false
+      sha256:
+        type: string
+        required: false
 permissions:
   contents: read
 concurrency:
@@ -34,6 +40,8 @@ jobs:
           env/bin/pip install --no-deps --require-hashes -r tools.txt -q
       - name: Verify public releases and assemble client
         env:
+          CANDIDATE: ${{ inputs.candidate }}
+          CANDIDATE_SHA: ${{ inputs.sha256 }}
           VERSION: ${{ inputs.version }}
         run: |
           export PATH="$JAVA_HOME_21_X64/bin:$PATH"
