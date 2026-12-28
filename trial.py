@@ -116,7 +116,15 @@ def prepare(v,mode):
    from datetime import datetime
    lines=(inst/'updater.log').read_text(errors='replace').splitlines()
    i=max(i for i,line in enumerate(lines) if 'Checking GitHub Releases...' in line)
-   j=next(j for j in range(i,len(lines)) if 'Verified release '+v+' inventory' in lines[j])
+   actual=json.loads((pack/'config/cobble-music-pack-version.json').read_text())['version']
+   if actual!=v:
+    mark('release-changed')
+    raise ValueError()
+   j=next((j for j in range(i,len(lines)) if 'Verified release '+v+' inventory' in lines[j]),None)
+   if j is None:
+    for key in ['Converging directly','committed and verified','Repair needed','Checking only newest','Checking all published','unavailable','could not finish','fallback','Exception','no signed']:
+     mark('diagnosis',key,sum(key in x for x in lines[i:]))
+    raise ValueError()
    stamp=lambda line:datetime.fromisoformat(line.split()[0])
    elapsed=(stamp(lines[j])-stamp(lines[i])).total_seconds()
    fast=any('Checking only newest signed manifest' in line for line in lines[i:j])
@@ -224,6 +232,7 @@ except Exception as e:
  if Path('private.log').exists() and stage!='title':diagnose('private.log')
  elif stage in ('renderer','installed-version','install'):diagnose('installer.log')
  sys.exit(1)
+
 
 
 
